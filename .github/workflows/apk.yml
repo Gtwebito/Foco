@@ -1,0 +1,109 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Crear proyecto
+        run: |
+          mkdir -p app/src/main/java/com/mifoco
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.mifoco'
+              compileSdk 34
+              defaultConfig { applicationId 'com.mifoco'; minSdk 21; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.TRANSMIT_IR"/>
+            <application android:label="Mi Foco" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/mifoco/MainActivity.java <<'EOF'
+          package com.mifoco;
+
+          import android.app.Activity;
+          import android.hardware.ConsumerIrManager;
+          import android.os.Bundle;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+              // Control de 24 botones: nombre, codigo NEC, color
+              static final String[][] B = {
+                  {"Brillo +","F700FF","444444"}, {"Brillo -","F7807F","444444"}, {"APAGAR","F740BF","000000"}, {"ENCENDER","F7C03F","B00020"},
+                  {"Rojo","F720DF","D32F2F"}, {"Verde","F7A05F","388E3C"}, {"Azul","F7609F","1976D2"}, {"Blanco","F7E01F","9E9E9E"},
+                  {"1","F710EF","E64A19"}, {"2","F7906F","66BB6A"}, {"3","F750AF","3F51B5"}, {"Flash","F7D02F","444444"},
+                  {"4","F730CF","F57C00"}, {"5","F7B04F","00ACC1"}, {"6","F7708F","6A1B9A"}, {"Strobe","F7F00F","444444"},
+                  {"7","F708F7","FFA000"}, {"8","F78877","00838F"}, {"9","F748B7","8E24AA"}, {"Fade","F7C837","444444"},
+                  {"10","F728D7","FBC02D"}, {"11","F7A857","006064"}, {"12","F76897","D81B60"}, {"Smooth","F7E817","444444"}
+              };
+
+              @Override
+              protected void onCreate(Bundle s) {
+                  super.onCreate(s);
+                  GridLayout g = new GridLayout(this);
+                  g.setColumnCount(4);
+                  int w = getResources().getDisplayMetrics().widthPixels / 4;
+                  for (String[] b : B) {
+                      Button v = new Button(this);
+                      v.setText(b[0]);
+                      v.setTextSize(12);
+                      v.setTextColor(0xFFFFFFFF);
+                      v.setBackgroundColor(0xFF000000 | Integer.parseInt(b[2], 16));
+                      v.setOnClickListener(x -> enviar(Long.parseLong(b[1], 16)));
+                      GridLayout.LayoutParams p = new GridLayout.LayoutParams();
+                      p.width = w - 12;
+                      p.height = w;
+                      p.setMargins(6, 6, 6, 6);
+                      g.addView(v, p);
+                  }
+                  ScrollView sv = new ScrollView(this);
+                  sv.setFitsSystemWindows(true);
+                  sv.addView(g);
+                  setContentView(sv);
+              }
+
+              void enviar(long codigo) {
+                  ConsumerIrManager ir = (ConsumerIrManager) getSystemService(CONSUMER_IR_SERVICE);
+                  if (ir == null || !ir.hasIrEmitter()) {
+                      Toast.makeText(this, "No se detecta infrarrojo", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+                  int[] t = new int[67];
+                  t[0] = 9000;
+                  t[1] = 4500;
+                  for (int i = 0; i < 32; i++) {
+                      t[2 + i * 2] = 560;
+                      t[3 + i * 2] = ((codigo >> (31 - i)) & 1) == 1 ? 1690 : 560;
+                  }
+                  t[66] = 560;
+                  ir.transmit(38000, t);
+              }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiFoco
+          path: app/build/outputs/apk/debug/app-debug.apk
